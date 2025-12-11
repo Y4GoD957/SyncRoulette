@@ -1,0 +1,1018 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Árvore de Recompensas Sync</title>
+<style>
+/* ... (mantive exatamente o CSS original para não alterar visuais) ... */
+:root{--bg:#0b1220; --card:#0f1724; --accent:#2dd4bf; --muted:#94a3b8}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:linear-gradient(180deg,#071022 0%, #071826 60%);color:#e6eef6;font-family:Inter,Arial,sans-serif;padding:22px;display:flex;justify-content:center}
+.wrap{width:100%;max-width:1400px}
+header{display:flex;align-items:center;justify-content:space-between}
+h1{margin:0 0 8px 0}
+.layout{display:flex;gap:18px}
+.board{background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border-radius:14px; padding:18px; box-shadow:0 6px 30px rgba(2,6,23,0.8); border:1px solid rgba(255,255,255,0.03)}
+.grid{position:relative; width:1300px; height:700px; display:block; background:transparent; overflow:hidden; touch-action:none}
+.scene{position:relative; left:0; top:0; width:1000px; height:700px; transform-origin:0 0; transition: transform 0.12s linear;}
+.node{width:200px;height:300px;border-radius:15px;background:linear-gradient(180deg,#08121c,#0e2130);display:flex;align-items:center;justify-content:center;cursor:pointer;position:absolute;transform:translate(-50%,-50%);user-select:none}
+.node.locked{opacity:0.9}
+.node.unlocked{box-shadow:0 6px 22px rgba(45,212,191,0.18);border:1px solid rgba(45,212,191,0.06)}
+.node.active{box-shadow:0 10px 28px rgba(45,212,191,0.25);outline:2px solid rgba(45,212,191,0.12)}
+.node.glow{box-shadow:0 0 20px rgba(0,255,200,0.6),0 0 40px rgba(0,255,200,0.3);border:1px solid rgba(0,255,200,0.4)}
+.panel{width:260px}
+.card{background:var(--card); border-radius:12px; padding:14px; border:1px solid rgba(255,255,255,0.02); margin-bottom:12px}
+.btn{background:linear-gradient(180deg,rgba(255,255,255,0.03),rgba(0,0,0,0.05)); border:1px solid rgba(255,255,255,0.04); padding:8px 12px; border-radius:10px; cursor:pointer; color:var(--accent)}
+svg.connections{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.rarity-badge{font-size:11px;color:var(--muted);margin-top:6px}
+#debugOverlay{position:fixed;right:12px;bottom:12px;background:rgba(0,0,0,0.6);color:#fff;padding:8px 10px;border-radius:8px;font-size:12px;z-index:9999}
+
+/* Box stage */
+.stage-wrap{position:fixed;left:0;top:0;width:100vw;height:100vh;display:flex;align-items:center;justify-content:center;visibility:hidden;opacity:0;transition:opacity .18s, visibility .18s;z-index:1200;background:rgba(0,0,0,0.45)}
+.stage-wrap.show{visibility:visible;opacity:1}
+.stage{width:min(2000px,92vw);max-width:100%;height:min(840px,56vh);border-radius:12px;background:linear-gradient(180deg,#071124,#081827);box-shadow:0 12px 40px rgba(0,0,0,0.7);position:relative;display:block;overflow:hidden}
+.reel{position:absolute;left:0;top:3%;transform:translateY(-3%);display:flex;gap:20px;will-change:transform}
+.item{width:300px;height:450px;border-radius:10px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;background:#0f1620;border:2px solid rgba(255,255,255,0.04);box-shadow:0 6px 20px rgba(0,0,0,0.55)}
+.item img{max-width:92%;max-height:92%}
+.mask{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:300px;     /* antes: 160 */height:450px;    /* antes: 160 */border-radius:20px;border:3px solid rgba(255,255,255,0.10);box-shadow:0 0 60px rgba(0,170,255,0.12), inset 0 0 50px rgba(255,255,255,0.05);pointer-events:none;}
+.highlight{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);pointer-events:none;mix-blend-mode:screen;opacity:0}
+.rarity{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);font-weight:700;color:#ffd54d;text-shadow:0 2px 10px rgba(255,180,0,0.12)}
+.particles{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.result-card{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);min-width:280px;background:rgba(3,10,18,0.96);border-radius:12px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:10px;box-shadow:0 12px 40px rgba(0,0,0,0.6);border:1px solid rgba(255,255,255,0.04)}
+.result-card img{width:300px;height:350px;object-fit:cover;border-radius:8px}
+.result-card .close{padding:8px 12px;border-radius:8px;border:0;background:var(--accent);cursor:pointer}
+/* confirm modal */
+.confirm-wrap{position:fixed;left:50%;top:60%;transform:translate(-50%,-50%);background:rgba(6,10,16,0.98);padding:12px;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,0.6);border:1px solid rgba(255,255,255,0.03);z-index:1300;display:none}
+.confirm-wrap.show{display:flex;flex-direction:column;gap:10px;align-items:center}
+
+/* neon flow */
+@keyframes neonFlow { 0% { stroke-dashoffset: 20; } 100% { stroke-dashoffset: -20; } }
+
+/* hide rewards column visually but keep DOM for compatibility */
+.rewards-card{display:none !important}
+
+/* Rarity visual styles */
+.node.comum { background: radial-gradient(circle at 30% 30%, #2b8fd6, #013049); border:1px solid rgba(80,170,255,0.12); }
+.node.epica { background: radial-gradient(circle at 30% 30%, #8a5bd6, #2a1140); border:1px solid rgba(160,110,255,0.12); }
+
+.node.rara { background: radial-gradient(circle at 30% 30%, #2dd4bf, #063a36); border:1px solid rgba(45,212,191,0.12); }
+.node.lendaria { background: radial-gradient(circle at 30% 30%, #ffb86b, #5b2f00); border:1px solid rgba(255,180,50,0.12); }
+.node.mitica { background: radial-gradient(circle at 30% 30%, #ffd54d, #5a4200); border:1px solid rgba(255,215,77,0.18); }
+
+/* icon inside node */
+.node .icon {
+  width:36px;height:36px;border-radius:6px;background:rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:center;font-size:18px;color:rgba(255,255,255,0.95);
+  box-shadow: inset 0 -4px 8px rgba(0,0,0,0.25);
+}
+
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Árvore de Recompensas Sync</h1>
+      <div style="color:#ffffff">Conquiste pontos jogando Lobbies Sync, abra sua caixa e ganhe sua recompensa!.</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <div style="background:var(--card);padding:8px 12px;border-radius:10px;color:var(--accent);font-weight:700">Pontos: <span id="points">8</span></div>
+      <button class="btn" id="fullscreenBtn">Tela cheia</button>
+    </div>
+  </header>
+
+  <div class="layout" style="margin-top:12px">
+    <div class="board">
+      <div class="grid" id="grid" title="Segure e arraste no fundo para navegar">
+        <div class="scene" id="scene"></div>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <div class="card">
+        <div style="font-weight:700">Detalhes do Nó</div>
+        <div id="nodeDetails" style="margin-top:8px;color:var(--muted)">Clique em um nó.</div>
+        <div style="margin-top:10px"><button class="btn" id="unlockBtn" style="display:none">Abrir Caixa</button></div>
+      </div>
+
+      <div class="card rewards-card">
+        <div style="font-weight:700; margin-bottom:8px">Recompensas / Pools</div>
+        <div id="rewardList" style="display:flex;flex-wrap:wrap;gap:8px;color:var(--muted)"></div>
+      </div>
+
+      <div class="card">
+        <div style="font-weight:700">Salvar / Carregar</div>
+        <div style="color:var(--muted);margin-top:8px">Progresso salvo localmente.</div>
+      </div>
+
+      <!-- NOVO: Painel para gerenciar pontos manualmente -->
+      <div class="card" id="pointsPanel">
+        <div style="font-weight:700">Gerenciar Pontos</div>
+        <div style="margin-top:8px;color:var(--muted);font-size:13px">Insira pontos para adicionar, remover ou definir o total de pontos disponíveis.</div>
+        <div style="display:flex;gap:8px;margin-top:10px;align-items:center">
+          <input id="pointsInput" type="number" min="0" step="1" value="1" style="flex:1;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:#e6eef6" />
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px">
+          <button class="btn" id="addPointsBtn">Adicionar</button>
+          <button class="btn" id="removePointsBtn">Remover</button>
+          <button class="btn" id="setPointsBtn">Definir</button>
+        </div>
+      </div>
+
+    </aside>
+  </div>
+</div>
+
+<!-- Stage modal (hybrid fullscreen) -->
+<div class="stage-wrap" id="boxStage" aria-hidden="true" style="display:none">
+  <div class="stage" id="stage">
+    <canvas class="particles" id="particlesCanvas"></canvas>
+    <div class="reel" id="reel"></div>
+    <div class="mask"></div>
+    <div class="highlight" id="highlight"><svg width="220" height="220" viewBox="0 0 220 220"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#00f" stop-opacity="0.9"/><stop offset="1" stop-color="#0ff" stop-opacity="0.25"/></linearGradient></defs><circle cx="110" cy="110" r="90" fill="none" stroke="url(#g)" stroke-width="10" /></svg></div>
+    <div class="rarity" id="rarityLabel"></div>
+    <div id="resultCard" class="result-card" style="display:none">
+      <img id="resultImg" src="" alt="result" />
+      <div id="resultName" style="font-weight:700;color:#fff"></div>
+      <div id="resultType" style="color:var(--muted);font-size:13px"></div>
+      <button id="resultClose" class="close">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<!-- confirm modal -->
+<div class="confirm-wrap" id="confirmWrap" role="dialog" aria-hidden="true">
+  <div id="confirmText" style="color:#e6eef6"></div>
+  <div class="confirm-row" style="display:flex;gap:8px">
+    <button class="btn" id="confirmYes">Confirmar</button>
+    <button class="btn" id="confirmNo">Cancelar</button>
+  </div>
+</div>
+
+<div id="debugOverlay">Debug: inicializando...</div>
+
+<!-- sounds placeholders -->
+<audio id="s_comum" src="https://assets.codepen.io/3/coin-01.mp3" preload="auto"></audio>
+<audio id="s_rara" src="https://assets.codepen.io/3/coin-02.mp3" preload="auto"></audio>
+<audio id="s_epica" src="https://assets.codepen.io/3/coin-03.mp3" preload="auto"></audio>
+<audio id="s_lendaria" src="https://assets.codepen.io/3/coin-04.mp3" preload="auto"></audio>
+<audio id="s_mitica" src="https://assets.codepen.io/3/coin-05.mp3" preload="auto"></audio>
+
+<button id="sceneUnlockBtn" class="btn" style="position:absolute;display:none;z-index:1400">Abrir Caixa</button>
+
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.2/dist/gsap.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', ()=>{
+
+const debug = (t)=>{ const el=document.getElementById('debugOverlay'); if(el) el.innerText = t; console.log(t); };
+
+try{
+  debug('Init: construindo cena...');
+
+  // CONFIG
+  const rarityLevels = ['comum','rara','epica','lendaria','mitica'];
+  const stepsPerSegment = 5;
+  const segments = rarityLevels.length - 1;
+  const armLength = stepsPerSegment * segments;
+  const center = { x: 500, y: 350 };
+  const spacing = 250;
+
+  // DOM refs
+  const gridEl = document.getElementById('grid');
+  const sceneEl = document.getElementById('scene');
+  const pointsEl = document.getElementById('points');
+  const nodeDetails = document.getElementById('nodeDetails');
+  const unlockBtn = document.getElementById('unlockBtn');
+  const rewardList = document.getElementById('rewardList');
+  const confirmWrap = document.getElementById('confirmWrap');
+  const confirmText = document.getElementById('confirmText');
+  const confirmYes = document.getElementById('confirmYes');
+  const confirmNo = document.getElementById('confirmNo');
+  const fullscreenBtn = document.getElementById('fullscreenBtn');
+  const sceneUnlockBtn = document.getElementById('sceneUnlockBtn');
+
+  // POINTS CONTROLS
+  const pointsInput = document.getElementById('pointsInput');
+  const addPointsBtn = document.getElementById('addPointsBtn');
+  const removePointsBtn = document.getElementById('removePointsBtn');
+  const setPointsBtn = document.getElementById('setPointsBtn');
+
+  // stage refs
+  const boxStage = document.getElementById('boxStage');
+  const reel = document.getElementById('reel');
+  const rarityLabel = document.getElementById('rarityLabel');
+  const highlight = document.getElementById('highlight');
+  const particlesCanvas = document.getElementById('particlesCanvas');
+  const resultCard = document.getElementById('resultCard');
+  const resultImg = document.getElementById('resultImg');
+  const resultName = document.getElementById('resultName');
+  const resultType = document.getElementById('resultType');
+  const resultClose = document.getElementById('resultClose');
+
+  const soundMap = {
+    comum: document.getElementById('s_comum'),
+    rara: document.getElementById('s_rara'),
+    epica: document.getElementById('s_epica'),
+    lendaria: document.getElementById('s_lendaria'),
+    mitica: document.getElementById('s_mitica')
+  };
+
+  // Data
+  const PERMA_CONNECTIONS = []; // store ids of permanent lit connections
+  const NODES = [];
+  function makeNode(id,x,y,idxFromRoot,dir){
+    const segIndex = Math.floor((idxFromRoot) / stepsPerSegment);
+    const posInSeg = (idxFromRoot) % stepsPerSegment;
+    // raridade quando idxFromRoot > 0 e idxFromRoot é múltiplo de stepsPerSegment (ex: 5, 10, 15...)
+    const rarity = (idxFromRoot > 0 && posInSeg === 0)
+    ? rarityLevels[Math.min(segIndex, rarityLevels.length - 1)]
+    : 'comum';
+    const node = { id,x,y,rarity,dir,idxFromRoot,unlocked:false,assignedReward:null };
+    NODES.push(node); return node;
+  }
+  const root = { id:'root', x:center.x, y:center.y, rarity:'root', dir:null, idxFromRoot:0, unlocked:true };
+  NODES.push(root);
+  const dirs = [ {dx:1,dy:0, name:'right'}];
+  dirs.forEach(d=>{ for(let i=1;i<=armLength;i++){ const x=center.x + d.dx*i*spacing; const y=center.y + d.dy*i*spacing; makeNode(`${d.name}_${i}`,x,y,i,d.name); } });
+  const nodeById = {}; NODES.forEach(n=>nodeById[n.id]=n);
+  const domMap = {};
+
+  // --- HELPERS: pools por raridade e escolha ponderada --- //
+  const poolsByRarity = {
+    comum: [
+      { name: '+50 Mecoins', img: 'https://via.placeholder.com/140/3b82f6/fff?text=+50', rarity:'Comum', weight: 40 },
+      { name: '+100 Mecoins', img: 'https://via.placeholder.com/140/06b6d4/fff?text=+100', rarity:'Comum', weight: 30 },
+      { name: 'Poção', img: 'https://via.placeholder.com/140/94a3b8/fff?text=Poção', rarity:'Comum', weight: 20 },
+      { name: 'Ticket', img: 'https://via.placeholder.com/140/10b981/fff?text=Ticket', rarity:'Comum', weight: 10 }
+    ],
+    rara: [
+      { name: '+500 Mecoins', img: 'https://via.placeholder.com/140/60a5fa/fff?text=+500', rarity:'Raro', weight: 60 },
+      { name: 'Poção Média', img: 'https://via.placeholder.com/140/34d399/fff?text=Poção', rarity:'Raro', weight: 40 }
+    ],
+    epica: [
+      { name: '+1200 Mecoins', img: 'https://via.placeholder.com/140/a78bfa/fff?text=+1200', rarity:'Épico', weight: 75 },
+      { name: 'Caixa Épica', img: 'https://via.placeholder.com/140/f472b6/fff?text=Caixa', rarity:'Épico', weight: 25 }
+    ],
+    lendaria: [
+      { name: '+3000 Mecoins', img: 'https://via.placeholder.com/140/f59e0b/fff?text=+3000', rarity:'Lendário', weight: 85 },
+      { name: 'Caixa Lendária', img: 'https://via.placeholder.com/140/f97316/fff?text=Caixa', rarity:'Lendário', weight: 15 }
+    ],
+    mitica: [
+      { name: '+10000 Mecoins', img: 'https://via.placeholder.com/140/fef08a/000?text=+10000', rarity:'Mítico', weight: 100 }
+    ]
+  };
+
+  function pickWeighted(items){
+    if(!Array.isArray(items) || items.length===0) return null;
+    const total = items.reduce((s,it)=> s + (Number(it.weight)||0), 0);
+    if(total <= 0) return items[Math.floor(Math.random()*items.length)];
+    let r = Math.random() * total;
+    for(const it of items){
+      r -= (Number(it.weight)||0);
+      if(r <= 0) return it;
+    }
+    return items[items.length-1];
+  }
+
+  function poolForRarity(rarity){
+    if(!rarity) return poolsByRarity.comum;
+    const key = String(rarity).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+    return poolsByRarity[key] || poolsByRarity.comum;
+  }
+
+  // --- fim helpers --- //
+
+  // Reel visuals
+  const itemSet = [
+    {name:'Comum', img:'https://i.imgur.com/PSjDy4e.png', rarity:'Comum', weight:40},
+    {name:'Raro', img:'https://via.placeholder.com/140/5b9/fff?text=Raro', rarity:'Raro', weight:25},
+    {name:'Épico', img:'https://via.placeholder.com/140/85f/fff?text=Épico', rarity:'Épico', weight:20},
+    {name:'Mítico', img:'https://via.placeholder.com/140/f95/fff?text=Mítico', rarity:'Mítico', weight:10},
+    {name:'Lendário', img:'https://via.placeholder.com/140/f0d/000?text=Lendário', rarity:'Lendário', weight:5}
+  ];
+  let itemsDOM = [];
+
+  // state to control "while opening" behavior and to allow instant skip
+  let boxOpeningContext = null; // { doReveal: fn, finalX: number }
+
+  // --- REPLACED FUNCTIONS START (KeyDrop-like carousel integration) ---
+  // We'll have a single authoritative buildReelFromPool here and remove duplicates above.
+
+  function buildReelFromPool(pool, options = {}) {
+    try{ gsap.killTweensOf(reel); }catch(e){}
+    try{ gsap.set(reel,{x:0}); }catch(e){}
+    reel.innerHTML = '';
+    const baseRepeat = (typeof options.baseRepeat === 'number') ? options.baseRepeat : 50;
+    // extra spins estimate still available for potential logic, but we force a big repeatUsed to avoid edge cases
+    const extraSpinsEstimate = (typeof options.extraSpinsEstimate === 'number') ? options.extraSpinsEstimate : 4;
+    const unique = (Array.isArray(pool) && pool.length) ? pool.slice() : poolsByRarity.comum.slice();
+    const totalUnique = unique.length;
+
+    // Force a very large repeat count so the reel never runs into an empty area.
+    // 500 repetitions of a small unique set yields many hundreds of items on the reel.
+    const repeatUsed = 200;
+
+    for(let r=0;r<repeatUsed;r++){
+      for(const it of unique){
+        const div = document.createElement('div');
+        div.className = 'item';
+        div.innerHTML = `<img src="${it.img}" data-rarity="${it.rarity||'Comum'}" data-name="${encodeURIComponent(it.name)}" alt="${it.name}">`;
+        reel.appendChild(div);
+      }
+    }
+    // padding to avoid edge artifacts
+    reel.style.paddingLeft = '60px';
+    reel.style.paddingRight = '60px';
+    try{ itemsDOM = Array.from(reel.querySelectorAll('.item')); }catch(e){ itemsDOM = []; }
+    return itemsDOM;
+  }
+
+  function buildReel(){
+    return buildReelFromPool(itemSet, { baseRepeat: 50, extraSpinsEstimate: 4 });
+  }
+
+  function calcTargetX(targetOccurrence){
+    if(!itemsDOM.length) return 0;
+    const stageRect = document.getElementById('stage').getBoundingClientRect();
+    const stageCenter = stageRect.width/2;
+    const itemRect = itemsDOM[0].getBoundingClientRect();
+    const itemW = itemRect.width;
+    const gap = 20;
+    const paddingLeft = parseFloat(getComputedStyle(reel).paddingLeft || 0);
+    const itemLeft = targetOccurrence * (itemW + gap) + paddingLeft;
+    return stageCenter - (itemLeft + itemW/2);
+  }
+
+  // --- REPLACED FUNCTIONS END ---
+
+  // particles
+  let particles=[]; const ctx = particlesCanvas.getContext && particlesCanvas.getContext('2d');
+  function resizeCanvas(){ const rect = document.getElementById('stage').getBoundingClientRect(); if(!ctx) return; particlesCanvas.width = rect.width * devicePixelRatio; particlesCanvas.height = rect.height * devicePixelRatio; particlesCanvas.style.width = rect.width + 'px'; particlesCanvas.style.height = rect.height + 'px'; ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0) }
+  function burstParticles(cx,cy,rarity){ if(!ctx) return; const colorBy={'Comum':'#9aa6b2','Raro':'#3bd9ff','Épico':'#a17bff','Mítico':'#ff9a3b','Lendário':'#ffd54d'}; const color=colorBy[rarity]||'#fff'; const count = rarity==='Lendário'?80: rarity==='Mítico'?60:40; for(let i=0;i<count;i++){ particles.push({ x: cx + (Math.random()-0.5)*30, y: cy + (Math.random()-0.5)*10, vx:(Math.random()-0.5)*6, vy:-(Math.random()*6+2), life:60+Math.random()*40, size:2+Math.random()*4, color }) } }
+  function updateParticles(){ if(!ctx) return; ctx.clearRect(0,0,particlesCanvas.width,particlesCanvas.height); for(let i=particles.length-1;i>=0;i--){ const p=particles[i]; p.life-=1; p.vy+=0.18; p.x+=p.vx; p.y+=p.vy; ctx.globalAlpha = Math.max(0, Math.min(1, p.life/100)); ctx.fillStyle=p.color; ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill(); if(p.life<=0) particles.splice(i,1) } requestAnimationFrame(updateParticles) }
+
+  function openBoxAnimation(node){
+    return new Promise((resolve)=>{
+      // Hybrid fullscreen behavior: if grid is fullscreen, show boxStage inside grid and expand to grid size.
+      const isGridFS = document.fullscreenElement === gridEl;
+      if(isGridFS){
+        // move boxStage inside grid to cover it
+        if(!gridEl.contains(boxStage)) gridEl.appendChild(boxStage);
+        boxStage.style.display = 'flex';
+        boxStage.classList.add('show');
+        // style stage to cover grid
+        const gridRect = gridEl.getBoundingClientRect();
+        const st = document.getElementById('stage');
+        st.style.width = gridRect.width + 'px';
+        st.style.height = gridRect.height + 'px';
+      } else {
+        // normal modal covering viewport
+        if(!document.body.contains(boxStage)) document.body.appendChild(boxStage);
+        boxStage.style.display = 'flex';
+        boxStage.classList.add('show');
+        const st = document.getElementById('stage');
+        st.style.width = ''; st.style.height = '';
+      }
+
+      // HIDE "Abrir Caixa" buttons while opening
+      unlockBtn.style.display = 'none';
+      sceneUnlockBtn.style.display = 'none';
+
+      rarityLabel.textContent=''; highlight.style.opacity=0;
+      // KeyDrop-like open flow
+      const mapping = { comum:0, rara:1, epica:2, mitica:3, lendaria:4 };
+      const key = node.rarity || 'comum';
+      const winnerIndex = mapping[key] ?? 0;
+      // build a large enough reel with estimate for extra spins
+      buildReelFromPool(itemSet, { baseRepeat: 50, extraSpinsEstimate: 4 });
+      resizeCanvas(); updateParticles(); itemsDOM = Array.from(reel.querySelectorAll('.item'));
+      const totalItems = itemsDOM.length;
+      const totalUnique = itemSet.length;
+      // find winner occurrence candidate from end that allows extra spins
+      const extraSpins = 3 + Math.floor(Math.random()*3); // 3..5
+      // Escolher sempre uma ocorrência segura e próxima do início do carrossel
+      // para impedir que o finalX ultrapasse os limites renderizados.
+      const occurrences = [];
+
+      for (let i = 0; i < itemsDOM.length; i++) {
+      const src = itemsDOM[i].querySelector('img')?.getAttribute('src') || '';
+      if (src === itemSet[winnerIndex].img) occurrences.push(i);
+      }
+
+      // fallback
+      if (occurrences.length === 0) {
+      candidate = winnerIndex;
+      } else {
+      // escolha uma ocorrência no começo do carrossel (KeyDrop faz parecido)
+      candidate = occurrences[Math.floor(occurrences.length * 0.1)];
+      }
+
+      if(candidate === -1){
+        // fallback: try first occurrence
+        const firstIndex = itemsDOM.findIndex(el => (el.querySelector('img')?.getAttribute('src')||'') === (itemSet[winnerIndex] && itemSet[winnerIndex].img));
+        candidate = firstIndex >= 0 ? firstIndex : Math.max(0, Math.min(totalItems-1, winnerIndex));
+      }
+
+      const chosenOccurrence = candidate;
+      const itemRect = itemsDOM[0] ? itemsDOM[0].getBoundingClientRect() : {width:140};
+      const itemW = itemRect.width; const gap = 20;
+      const targetX = calcTargetX(chosenOccurrence);
+      try{ gsap.killTweensOf(reel); gsap.set(reel,{x:0}); }catch(e){}
+      const extraDistance = extraSpins * totalUnique * (itemW + gap);
+      const finalX = targetX - extraDistance;
+      const duration = 6;
+
+      // prepare reveal function so we can call it instantly (on Esc)
+      let revealed = false;
+      function doReveal(){
+        if(revealed) return; revealed = true;
+        highlight.style.opacity = 1;
+        const result = itemSet[winnerIndex];
+        rarityLabel.textContent = result.rarity + ' — ' + result.name;
+        const rect = document.getElementById('stage').getBoundingClientRect();
+        burstParticles(rect.width/2, rect.height/2, result.rarity);
+        gsap.fromTo(highlight, {scale:0.9},{scale:1.03,duration:0.6,yoyo:true,repeat:3});
+        const s = soundMap[node.rarity] || soundMap['comum'];
+        try{ if(s){ s.currentTime=0; s.play(); } }catch(e){}
+        // screen flash
+        try{
+          const flash=document.createElement('div');
+          flash.style.position='fixed'; flash.style.left='0'; flash.style.top='0'; flash.style.width='100%'; flash.style.height='100%';
+          flash.style.background='rgba(255,255,255,0.12)'; flash.style.zIndex='1400'; flash.style.pointerEvents='none';
+          document.body.appendChild(flash); setTimeout(()=>flash.remove(),140);
+        }catch(e){}
+        resultImg.src = result.img || 'https://via.placeholder.com/120';
+        resultName.textContent = result.name;
+        resultType.textContent = result.rarity || node.rarity;
+        resultCard.style.display = 'flex';
+
+        // cleanup opening context
+        boxOpeningContext = null;
+        resolve(result);
+      }
+
+      // store context to allow Escape to skip
+      boxOpeningContext = {
+        doReveal,
+        finalX
+      };
+
+      try{
+        gsap.to(reel, { x: finalX, duration: duration, ease: 'power4.out', onComplete: ()=>{
+          // ensure final position set
+          try{ gsap.set(reel,{x:finalX}); }catch(e){}
+          doReveal();
+        }});
+      }catch(e){ console.error('GSAP animation error', e); boxStage.classList.remove('show'); boxStage.style.display='none'; boxOpeningContext = null; resolve(null); }
+    });
+  }
+
+  // allow ESC to skip the animation and reveal instantly
+  window.addEventListener('keydown', (e)=>{
+    if(e.key === 'Escape' && boxOpeningContext){
+      try{
+        // stop tween and snap reel to final position, then reveal
+        gsap.killTweensOf(reel);
+        try{ gsap.set(reel, { x: boxOpeningContext.finalX }); }catch(e){}
+        boxOpeningContext.doReveal();
+      }catch(err){ console.error('skip-to-result error', err); }
+    }
+  });
+
+  resultClose.addEventListener('click', ()=>{
+    resultCard.style.display='none';
+    boxStage.classList.remove('show');
+    boxStage.style.display='none';
+    boxStage.style.position='fixed';
+    boxStage.style.left='0';
+    boxStage.style.top='0';
+    boxStage.style.width='100vw';
+    boxStage.style.height='100vh';
+    // After closing, re-render/update buttons (so "Abrir Caixa" can reappear when appropriate)
+    renderDom();
+    updateSceneButtons();
+  });
+
+  // Rendering & Connections
+  function renderDom(){
+  try{
+    // remove DOM antigo mapeado
+    Object.values(domMap).forEach(el => {
+      try{ el.remove?.(); }catch(e){}
+    });
+    Object.keys(domMap).forEach(k => delete domMap[k]);
+
+    // garante que o SVG exista dentro da cena e esteja configurado corretamente
+    let svg = sceneEl.querySelector('svg.connections');
+    if(!svg){
+      svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.classList.add('connections');
+      // adiciona como primeiro filho para que os nós adicionados depois fiquem sobre as linhas
+      sceneEl.insertBefore(svg, sceneEl.firstChild);
+    }
+    // limpa conteúdo do svg
+    svg.innerHTML = '';
+
+    // --- IMPORTANTE: não usar viewBox dinâmico, manter SVG ocupando 100% do container ---
+    svg.removeAttribute('viewBox');
+    svg.style.position = 'absolute';
+    svg.style.left = '0';
+    svg.style.top = '0';
+    svg.style.width = '100%';
+    svg.style.height = '100%';
+    svg.style.pointerEvents = 'none';
+    svg.style.zIndex = 1;
+    svg.setAttribute('preserveAspectRatio', 'none');
+    // -------------------------------------------------------------------------------
+
+    // Se não houver nós, garanta um svg com viewBox padrão (opcional)
+    // Agora criamos os elementos DOM dos nós com base em NODES
+    if(NODES && NODES.length){
+      NODES.forEach(n => {
+        if(!n) return;
+        const el = document.createElement('div');
+        el.className = 'node ' + n.rarity + (n.unlocked ? ' unlocked' : ' locked');
+        el.dataset.id = n.id;
+
+        // posição absoluta em relação à cena (scene tem transform aplicado)
+        el.style.left = `${n.x}px`;
+        el.style.top = `${n.y}px`;
+        el.style.position = 'absolute';
+        el.style.transform = 'translate(-50%,-50%)';
+        el.style.zIndex = 2; // garante que os nós fiquem sobre as linhas
+
+        el.innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;gap:6px"><div class="icon">${n.id==='root' ? '⦿' : ''}</div><div class="rarity-badge">${n.rarity}</div></div>`;
+
+        // clique no nó
+        el.addEventListener('click', (e)=>{
+          e.stopPropagation();
+          onNodeClick(n.id);
+        });
+
+        // adição ao DOM: como o svg foi inserido antes, os nós adicionados depois ficam sobre ele
+        sceneEl.appendChild(el);
+        domMap[n.id] = el;
+      });
+    } else {
+      // caso não haja NODES, só garante que scene esteja limpa
+    }
+
+    // desenha conexões usando as posições absolutas dos nodes (node.x/node.y)
+    drawConnections();
+
+    // recalcula limites de pan e atualiza botões/estado da cena
+    computePanBounds();
+    updateSceneButtons();
+    refreshRewardPanel();
+
+  }catch(e){
+    console.error('renderDom error', e);
+  }
+}
+
+
+  function drawConnections(){
+  try{
+    const svg = sceneEl.querySelector('svg.connections');
+    if(!svg) return;
+
+    const makeLine = (a,b,col,w,id)=>{
+      if(!a || !b) return;
+      const p = document.createElementNS('http://www.w3.org/2000/svg','path');
+      p.setAttribute('d', `M ${a.x} ${a.y} L ${b.x} ${b.y}`);
+      p.setAttribute('stroke',col);
+      p.setAttribute('stroke-width',w);
+      p.setAttribute('fill','none');
+      if(id) p.id = id;
+      svg.appendChild(p);
+
+      if(PERMA_CONNECTIONS.includes(id)){
+        p.setAttribute('stroke','rgba(0,255,200,0.95)');
+        p.setAttribute('stroke-width','5');
+        p.setAttribute('stroke-dasharray','10 6');
+        p.style.animation='neonFlow 1s linear infinite';
+      }
+    };
+
+    // Use nodeById["root"] explicitamente (corrige escopo)
+    const rootNode = nodeById["root"];
+    if(!rootNode){
+      console.warn("drawConnections: root node não encontrado");
+      return;
+    }
+
+    dirs.forEach(d=>{
+      let prev = rootNode;
+      for(let i=1;i<=armLength;i++){
+        const id = `${d.name}_${i}`;
+        const node = nodeById[id];
+        if(!node) continue;
+
+        // desenha linha do previous para current
+        makeLine(prev, node, 'rgba(255,255,255,0.04)', 3, `conn_${prev.id}_${node.id}`);
+
+        prev = node;
+      }
+    });
+  }catch(e){
+    console.error('drawConnections error', e);
+  }
+}
+
+
+
+
+  function clearHighlight(){
+    Object.values(domMap).forEach(el=>el.classList.remove('active'));
+    const svg = sceneEl.querySelector('svg.connections'); if(!svg) return;
+    svg.querySelectorAll('path').forEach(p=>{
+      const base = p.id && p.id.startsWith('ring_') ? 'rgba(45,212,191,0.08)' : 'rgba(255,255,255,0.04)';
+      p.setAttribute('stroke', base); p.setAttribute('stroke-width', p.id && p.id.startsWith('ring_') ? 2 : 3);
+      p.style.animation = '';
+      p.removeAttribute('stroke-dasharray');
+    });
+    // reapply perma
+    PERMA_CONNECTIONS.forEach(id=>{
+      const el = sceneEl.querySelector(`#${id}`);
+      if(el){
+        el.setAttribute('stroke','rgba(0,255,200,0.95)');
+        el.setAttribute('stroke-width','5');
+        el.setAttribute('stroke-dasharray','10 6');
+        el.style.animation='neonFlow 1s linear infinite';
+      }
+    });
+  }
+
+  function highlightPath(targetId){
+    clearHighlight();
+    if(!targetId || targetId==='root') return;
+    const target = nodeById[targetId]; if(!target) return;
+    const dir = target.dir; if(!dir) return;
+    for(let i=1;i<=target.idxFromRoot;i++){
+      const id = `${dir}_${i}`; const node = nodeById[id]; if(!node) break;
+      const el = domMap[id]; if(el) el.classList.add('active');
+      const prevId = (i===1)?'root':`${dir}_${i-1}`; const conn = sceneEl.querySelector(`#conn_${prevId}_${id}`);
+      if(conn){ conn.setAttribute('stroke','rgba(45,212,191,0.9)'); conn.setAttribute('stroke-width','4'); }
+    }
+    if(target.idxFromRoot % stepsPerSegment === 0){
+      const seg = target.idxFromRoot / stepsPerSegment;
+      for(let i=0;i<4;i++){
+        const ringId = `ring_${seg}_${i}`; const ringEl = sceneEl.querySelector(`#${ringId}`);
+        if(ringEl){ ringEl.setAttribute('stroke','rgba(45,212,191,0.6)'); ringEl.setAttribute('stroke-width','4'); }
+      }
+    }
+  }
+
+  // node interactions
+  let selected = null;
+  function canUnlockNode(node){
+    if(!node) return false;
+    if(node.unlocked) return false;
+    if(!node.dir) return false;
+    if(node.idxFromRoot === 1) return true;
+    const prev = nodeById[`${node.dir}_${node.idxFromRoot-1}`];
+    return !!(prev && prev.unlocked);
+  }
+
+  function onNodeClick(id){
+    selected = id;
+    const node = nodeById[id];
+    nodeDetails.innerHTML = `<div style="font-weight:700">${id}</div><div style="margin-top:6px;color:var(--muted)">Raridade: ${node.rarity}</div><div style="margin-top:6px;color:var(--muted)">Posição: ${node.idxFromRoot || 0}</div>`;
+    if(!node.unlocked){
+      if(canUnlockNode(node)){
+        // only show panel button if not currently opening box
+        if(!boxOpeningContext) {
+          unlockBtn.style.display='inline-block'; unlockBtn.disabled=false; unlockBtn.innerText = `Abrir Caixa (${getCost(node)} pts)`;
+          } else {
+          unlockBtn.style.display='none';
+        }
+        sceneUnlockBtn.style.display='inline-block'; sceneUnlockBtn.innerText = `Abrir Caixa (${getCost(node)} pts)`;
+      } else {
+        unlockBtn.style.display='inline-block'; unlockBtn.disabled=true; unlockBtn.innerText = 'Bloqueado (desbloqueie anterior)';
+        sceneUnlockBtn.style.display='none';
+      }
+    } else { unlockBtn.style.display='none'; sceneUnlockBtn.style.display='none'; }
+    highlightPath(id);
+    updateSceneButtons();
+    // update unlock button enabled state based on current points
+    updateUnlockButtonState();
+  }
+
+  function getCost(node){ const map = { comum:1, rara:2, epica:3, lendaria:4, mitica:5 }; return map[node.rarity] || 1; }
+
+  // POINTS helpers
+  function getPoints(){ return parseInt(pointsEl.textContent||'0',10); }
+  function setPoints(n){ const v = Math.max(0, Math.floor(Number(n)||0)); pointsEl.textContent = v; updateUnlockButtonState(); }
+  function changePoints(delta){ setPoints(getPoints() + Number(delta)); }
+  function updateUnlockButtonState(){
+    if(!selected) return;
+    const node = nodeById[selected];
+    if(!node) return;
+    const cost = getCost(node);
+    const current = getPoints();
+    // If node locked but can be unlocked, enable/disable based on points
+    if(!node.unlocked && canUnlockNode(node)){
+      if(current >= cost){ if(unlockBtn) { unlockBtn.disabled = false; } }
+      else { if(unlockBtn) { unlockBtn.disabled = true; } }
+    }
+    // Also update scene button
+    updateSceneButtons();
+  }
+
+  // wire points controls
+  addPointsBtn.addEventListener('click', ()=>{ const v = parseInt(pointsInput.value||'0',10)||0; changePoints(Math.abs(v)); });
+  removePointsBtn.addEventListener('click', ()=>{ const v = parseInt(pointsInput.value||'0',10)||0; changePoints(-Math.abs(v)); });
+  setPointsBtn.addEventListener('click', ()=>{ const v = parseInt(pointsInput.value||'0',10)||0; setPoints(v); });
+
+  // Confirm flow
+  unlockBtn.addEventListener('click', ()=>{
+    if(!selected) return;
+    const node = nodeById[selected];
+    if(node.unlocked) return;
+    const cost = getCost(node);
+    confirmText.innerText = `Deseja gastar ${cost} ponto(s) para abrir uma caixa ${node.rarity.toUpperCase()}?`;
+    showConfirm();
+  });
+
+  sceneUnlockBtn.addEventListener('click', (e)=>{
+    e.stopPropagation();
+    if(!selected) return;
+    const node = nodeById[selected];
+    if(!canUnlockNode(node)){ alert('Você precisa desbloquear o nó anterior primeiro.'); return; }
+    const cost = getCost(node);
+    confirmText.innerText = `Deseja gastar ${cost} ponto(s) para abrir uma caixa ${node.rarity.toUpperCase()}?`;
+    showConfirm();
+  });
+
+  confirmNo.addEventListener('click', ()=>{ hideConfirm(); });
+  confirmYes.addEventListener('click', async ()=>{
+    hideConfirm();
+    if(!selected) return;
+    const node = nodeById[selected];
+    if(typeof canUnlockNode === 'function' && !canUnlockNode(node)){ alert('Você precisa desbloquear o nó anterior primeiro.'); return; }
+    const cost = getCost(node);
+    let current = parseInt(pointsEl.textContent,10);
+    if(current < cost){ alert('Pontos insuficientes'); return; }
+    pointsEl.textContent = current - cost;
+    const res = await openBoxAnimation(node);
+    // assign reward
+    const pool = rewardPoolByRarity(node.rarity);
+    const assigned = pool[Math.floor(Math.random()*pool.length)];
+    node.assignedReward = assigned; node.unlocked = true;
+    // add glow
+    try{ const ndel = domMap[node.id]; if(ndel) ndel.classList.add('glow'); }catch(e){}
+    // light connection permanently
+    try{
+      const curr = node;
+      let prevId = (curr.idxFromRoot === 1) ? 'root' : `${curr.dir}_${curr.idxFromRoot-1}`;
+      const cid = `conn_${prevId}_${curr.id}`;
+      if(!PERMA_CONNECTIONS.includes(cid)) PERMA_CONNECTIONS.push(cid);
+      // color by rarity
+      const r = curr.rarity;
+      let c='rgba(0,255,200,0.95)';
+      if(r==='rara') c='rgba(0,150,255,0.95)';
+      if(r==='epica') c='rgba(170,80,255,0.95)';
+      if(r==='lendaria') c='rgba(255,200,0,0.95)';
+      if(r==='mitica') c='rgba(255,50,50,0.95)';
+      const el = sceneEl.querySelector(`#${cid}`);
+      if(el){ el.setAttribute('stroke',c); el.setAttribute('stroke-width','5'); el.setAttribute('stroke-dasharray','10 6'); el.style.animation='neonFlow 1s linear infinite'; }
+    }catch(e){ console.error('post-unlock light error', e); }
+    renderDom(); highlightPath(selected);
+  });
+
+  function rewardPoolByRarity(r){ const pools = { comum:[{type:'currency',name:'+100 Créditos'},{type:'item',name:'Poção Pequena'}], rara:[{type:'currency',name:'+500 Créditos'},{type:'item',name:'Poção Média'}], epica:[{type:'currency',name:'+1200 Créditos'},{type:'item',name:'Caixa Épica'}], lendaria:[{type:'currency',name:'+3000 Créditos'},{type:'item',name:'Caixa Lendária'}], mitica:[{type:'currency',name:'+10000 Créditos'},{type:'item',name:'Caixa Mítica'}] }; return pools[r] || pools['comum']; }
+
+  function refreshRewardPanel(){ rewardList.innerHTML=''; NODES.forEach(n=>{ const chip=document.createElement('div'); chip.style.padding='6px 8px'; chip.style.borderRadius='999px'; chip.style.background='rgba(255,255,255,0.02)'; chip.style.color='var(--muted)'; chip.style.fontSize='13px'; const name = (n.unlocked && n.assignedReward) ? n.assignedReward.name : `(Pool: ${n.rarity})`; chip.innerText = `${n.id}: ${name}`; rewardList.appendChild(chip); }); }
+
+  // pan/zoom/snap
+  let dragging=false; let dragStart={x:0,y:0}; let pan={x:0,y:0}; let panBounds={minX:-1000,maxX:1000,minY:-1000,maxY:1000};
+  let zoom = 1; const zoomMin = 0.4; const zoomMax = 3.0;
+  function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+
+  function computePanBounds(){
+  try{
+    // Configurável: quanto espaço extra quer permitir além dos nós (em px, antes do scale).
+    // Aumente para 3000/5000 se quiser bem largo; ou deixe 0 para comportamento estrito.
+    const extraPadding = 2000;
+    
+    // pega extremos dos nós
+    const xs = NODES.map(n=>n.x);
+    const ys = NODES.map(n=>n.y);
+    const minX = Math.min(...xs);
+    const maxX = Math.max(...xs);
+    const minY = Math.min(...ys);
+    const maxY = Math.max(...ys);
+
+
+    // considera o padding extra ao redor do conteúdo
+    const paddedMinX = minX - extraPadding;
+    const paddedMaxX = maxX + extraPadding;
+    const paddedMinY = minY - extraPadding;
+    const paddedMaxY = maxY + extraPadding;
+
+    const containerRect = gridEl.getBoundingClientRect();
+    const margin = 40;
+    const containerW = containerRect.width;
+    const containerH = containerRect.height;
+
+    // aplica zoom aos limites do conteúdo
+    const scaledMinX = paddedMinX * zoom;
+    const scaledMaxX = paddedMaxX * zoom;
+    const scaledMinY = paddedMinY * zoom;
+    const scaledMaxY = paddedMaxY * zoom;
+
+    // calcula os pan limits de forma que o conteúdo padded fique visível com margem
+    const maxPanX = margin - scaledMinX; 
+    const minPanX = (containerW - margin) - scaledMaxX;
+    const maxPanY = margin - scaledMinY; 
+    const minPanY = (containerH - margin) - scaledMaxY;
+
+    const contentW = scaledMaxX - scaledMinX;
+    if(contentW < containerW - margin*2){
+      // conteúdo é menor que container -> centraliza horizontalmente
+      const centerPanX = (containerW/2) - ((scaledMinX + scaledMaxX)/2);
+      panBounds.minX = panBounds.maxX = centerPanX;
+    } else {
+      panBounds.minX = Math.min(minPanX, maxPanX);
+      panBounds.maxX = Math.max(minPanX, maxPanX);
+    }
+
+    const contentH = scaledMaxY - scaledMinY;
+    if(contentH < containerH - margin*2){
+      // conteúdo menor que container -> centraliza verticalmente
+      const centerPanY = (containerH/2) - ((scaledMinY + scaledMaxY)/2);
+      panBounds.minY = panBounds.maxY = centerPanY;
+    } else {
+      panBounds.minY = Math.min(minPanY, maxPanY);
+      panBounds.maxY = Math.max(minPanY, maxPanY);
+    }
+
+    // Proteção: evita min > max (pode acontecer em casos extremos)
+    if(panBounds.minX > panBounds.maxX){ const c = (panBounds.minX + panBounds.maxX)/2; panBounds.minX = panBounds.maxX = c; }
+    if(panBounds.minY > panBounds.maxY){ const c = (panBounds.minY + panBounds.maxY)/2; panBounds.minY = panBounds.maxY = c; }
+
+    // garante pan atual dentro dos limites recalculados
+    pan.x = clamp(pan.x, panBounds.minX, panBounds.maxX);
+    pan.y = clamp(pan.y, panBounds.minY, panBounds.maxY);
+
+  }catch(e){ console.error('computePanBounds', e); }
+}
+
+function updateSceneTransform(){
+  // usa translate3d para performance em alguns navegadores (GPU)
+  sceneEl.style.transform = `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`;
+  updateSceneButtons();
+}
+
+
+  gridEl.addEventListener('pointerdown', (e)=>{ if(e.target.closest('.node')) return; if(e.button!==0) return; dragging=true; dragStart.x = e.clientX; dragStart.y = e.clientY; dragStart.panX = pan.x; dragStart.panY = pan.y; gridEl.style.cursor='grabbing'; e.preventDefault(); });
+  window.addEventListener('pointermove',(e)=>{ if(!dragging) return; const dx = e.clientX - dragStart.x; const dy = e.clientY - dragStart.y; pan.x = clamp(dragStart.panX + dx, panBounds.minX, panBounds.maxX); pan.y = clamp(dragStart.panY + dy, panBounds.minY, panBounds.maxY); updateSceneTransform(); });
+  window.addEventListener('pointerup',(e)=>{
+    if(dragging){
+      dragging=false; gridEl.style.cursor='default';
+      // Snap to nearest node to center
+      try{
+        const rect = gridEl.getBoundingClientRect();
+        const centerX = rect.width / 2;
+        const centerY = rect.height / 2;
+        let best=null; let bestDist=Infinity;
+        NODES.forEach(n=>{
+          const sx = (n.x * zoom) + pan.x;
+          const sy = (n.y * zoom) + pan.y;
+          const dx = sx - centerX; const dy = sy - centerY;
+          const d = Math.hypot(dx,dy);
+          if(d < bestDist){ bestDist = d; best = n; }
+        });
+        if(best){
+          const targetPanX = centerX - (best.x * zoom);
+          const targetPanY = centerY - (best.y * zoom);
+          computePanBounds();
+          const clampedX = Math.max(panBounds.minX, Math.min(panBounds.maxX, targetPanX));
+          const clampedY = Math.max(panBounds.minY, Math.min(panBounds.maxY, targetPanY));
+          try{
+            gsap.to(pan, { x: clampedX, y: clampedY, duration: 0.45, ease: 'power2.out', onUpdate: updateSceneTransform, onComplete: ()=>{ updateSceneTransform(); updateSceneButtons(); } });
+          }catch(e){ pan.x=clampedX; pan.y=clampedY; updateSceneTransform(); updateSceneButtons(); }
+        }
+      }catch(err){ console.error('snap error', err); }
+    }
+  });
+
+  gridEl.addEventListener('wheel', (e)=>{ e.preventDefault(); const oldZoom = zoom; const delta = (e.deltaY < 0) ? 0.12 : -0.12; zoom = Math.min(zoomMax, Math.max(zoomMin, zoom + delta)); const rect = gridEl.getBoundingClientRect(); const mx = e.clientX - rect.left; const my = e.clientY - rect.top; const dx = (mx - pan.x) / oldZoom; const dy = (my - pan.y) / oldZoom; pan.x = mx - dx * zoom; pan.y = my - dy * zoom; computePanBounds(); pan.x = Math.max(panBounds.minX, Math.min(panBounds.maxX, pan.x)); pan.y = Math.max(panBounds.minY, Math.min(panBounds.maxY, pan.y)); updateSceneTransform(); }, {passive:false});
+
+  window.addEventListener('resize', ()=>{ computePanBounds(); updateSceneTransform(); });
+
+  // fullscreen toggle for grid
+  fullscreenBtn.addEventListener('click', ()=>{
+    if(!document.fullscreenElement){
+      gridEl.requestFullscreen().catch(e=>console.log(e));
+    } else {
+      document.exitFullscreen();
+    }
+  });
+
+  
+
+
+  // scene unlock button positioning and behavior
+  function updateSceneButtons(){
+    const sb = document.getElementById('sceneUnlockBtn'); if(!sb) return;
+    const isGridFS = document.fullscreenElement === gridEl;
+
+    // If a box is currently opening, hide scene button entirely
+    if(boxOpeningContext){
+      sb.style.display = 'none';
+      return;
+    }
+
+    if(selected){
+      const nd = nodeById[selected];
+      if(nd && !nd.unlocked && (typeof canUnlockNode === 'function') && canUnlockNode(nd)){
+        sb.style.display = 'inline-block';
+        const offsetX = -20, offsetY = -60;
+        // compute transformed position in screen coordinates
+        const left = (nd.x * zoom) + pan.x + offsetX;
+        const top = (nd.y * zoom) + pan.y + offsetY;
+        const cost = getCost(nd);
+        sb.innerText = `Abrir Caixa (${cost} pts)`;
+        sb.style.zIndex = 1400;
+        if(isGridFS){
+          // ensure button is child of grid so it shows in fullscreen
+          if(sb.parentElement !== gridEl) gridEl.appendChild(sb);
+          sb.style.position = 'absolute';
+          // position relative to grid (grid origin)
+          sb.style.left = left + 'px'; sb.style.top = top + 'px';
+        } else {
+          // ensure button is child of body
+          if(sb.parentElement !== document.body) document.body.appendChild(sb);
+          sb.style.position = 'absolute';
+          // position relative to viewport (grid's position considered via pan)
+          const gridRect = gridEl.getBoundingClientRect();
+          sb.style.left = (gridRect.left + left) + 'px'; sb.style.top = (gridRect.top + top) + 'px';
+        }
+      } else {
+        sb.style.display = 'none';
+      }
+    } else { sb.style.display = 'none'; }
+  }
+
+  // confirm modal helpers (fullscreen-aware)
+  function showConfirm(){
+    try{
+      const isGridFS = document.fullscreenElement === gridEl;
+      if(isGridFS){
+        // append inside grid and absolute position
+        if(!gridEl.contains(confirmWrap)) gridEl.appendChild(confirmWrap);
+        confirmWrap.style.position = 'absolute';
+        confirmWrap.style.left = '50%'; confirmWrap.style.top = '60%';
+        confirmWrap.style.transform = 'translate(-50%,-50%)';
+        confirmWrap.style.zIndex = 1500;
+      } else {
+        if(!document.body.contains(confirmWrap)) document.body.appendChild(confirmWrap);
+        confirmWrap.style.position = 'fixed';
+        confirmWrap.style.left = '50%'; confirmWrap.style.top = '60%';
+        confirmWrap.style.transform = 'translate(-50%,-50%)';
+        confirmWrap.style.zIndex = 1500;
+      }
+      confirmWrap.classList.add('show'); confirmWrap.setAttribute('aria-hidden','false');
+    }catch(e){ console.error('showConfirm error', e); confirmWrap.classList.add('show'); }
+  }
+  function hideConfirm(){
+    try{
+      confirmWrap.classList.remove('show'); confirmWrap.setAttribute('aria-hidden','true');
+      if(confirmWrap.parentElement === gridEl) document.body.appendChild(confirmWrap);
+      confirmWrap.style.position = 'fixed';
+      confirmWrap.style.left = '50%'; confirmWrap.style.top = '60%';
+      confirmWrap.style.transform = 'translate(-50%,-50%)';
+      confirmWrap.style.zIndex = 1300;
+    }catch(e){ console.error('hideConfirm error', e); confirmWrap.classList.remove('show'); }
+  }
+
+  // init and utilities
+  function refreshNodeMap(){ NODES.forEach(n=>nodeById[n.id]=n); }
+  refreshNodeMap();
+
+  renderDom(); computePanBounds(); updateSceneTransform();
+  debug('Debug: pronto — nós renderizados e caixa pronta');
+
+}catch(e){ console.error('init failed', e); const el=document.getElementById('debugOverlay'); if(el) el.innerText = 'Init error: ' + (e.message||e); }
+});
+
+// ensure scene unlock button visibility/parent on fullscreen changes
+document.addEventListener('fullscreenchange', ()=>{
+  try{
+    const sb = document.getElementById('sceneUnlockBtn');
+    if(!sb) return;
+    const isGridFS = document.fullscreenElement === gridEl;
+    if(isGridFS){
+      if(sb.parentElement !== gridEl) gridEl.appendChild(sb);
+      sb.style.zIndex = 1400;
+    } else {
+      if(sb.parentElement !== document.body) document.body.appendChild(sb);
+      sb.style.zIndex = 1400;
+    }
+    updateSceneButtons();
+  }catch(e){ console.error('fschange', e); }
+});
+</script>
+</body>
+</html>
